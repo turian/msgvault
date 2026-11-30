@@ -31,16 +31,17 @@ type PersonAttributeValue struct {
 
 // PersonAttributeValueInput sets one typed person attribute value.
 type PersonAttributeValueInput struct {
-	PersonID        int64
-	DefinitionSlug  string
-	Ordinal         *int64
-	Value           AttributeValue
-	ActiveFrom      *time.Time
-	ActiveUntil     *time.Time
-	Source          Provenance
-	SourceRef       *string
-	Confidence      *float64
-	Actor           *string
+	PersonID       int64
+	DefinitionSlug string
+	Ordinal        *int64
+	Value          AttributeValue
+	ActiveFrom     *time.Time
+	ActiveUntil    *time.Time
+	Source         Provenance
+	SourceRef      *string
+	Confidence     *float64
+	Actor          *string
+	// ExpectedValueID compares the current slot; zero requires an empty slot.
 	ExpectedValueID *int64
 	DryRun          bool
 }
@@ -66,6 +67,7 @@ type PersonAttributeWrite struct {
 // PersonAttributeQuery filters a person's attribute values.
 type PersonAttributeQuery struct {
 	DefinitionSlug string
+	Ordinal        *int64
 	IncludeHistory bool
 }
 
@@ -107,7 +109,7 @@ func (s *Store) listPersonAttributeValuesContext(
 	personID int64, query PersonAttributeQuery,
 ) ([]PersonAttributeValue, error) {
 	rows, err := s.listAttributeValuesContext(ctx, queryer, personAttributeOwner,
-		personID, query.DefinitionSlug, query.IncludeHistory)
+		personID, query.DefinitionSlug, query.Ordinal, query.IncludeHistory)
 	if err != nil {
 		return nil, err
 	}

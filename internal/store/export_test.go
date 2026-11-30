@@ -280,6 +280,12 @@ func SetPersonEnrichmentRunBarrierForTest(s *Store, barrier func(phase string)) 
 	s.personEnrichmentRunBarrier = barrier
 }
 
+// SetEnsureConversationFastPathHookForTest runs hook between the existing
+// conversation fast path's read and its write.
+func SetEnsureConversationFastPathHookForTest(s *Store, hook func()) {
+	s.ensureConversationFastPathHook = hook
+}
+
 // SetPersonEnrichmentTxBarrierForTest coordinates person/work/attempt lock order.
 func SetPersonEnrichmentTxBarrierForTest(s *Store, barrier func(phase string)) {
 	s.personEnrichmentTxBarrier = barrier
@@ -392,4 +398,10 @@ func LastSuccessfulSyncQueryForTest(filterByType bool) string {
 		return lastSuccessfulSyncQuery("=")
 	}
 	return lastSuccessfulSyncQuery("")
+}
+
+// ApplyAcceptedIdentityMatchSnapshotForTest applies a previously read candidate.
+func (s *Store) ApplyAcceptedIdentityMatchSnapshotForTest(ctx context.Context, candidate *IdentityMatchCandidate, actor string) error {
+	_, _, _, err := s.applyAcceptedIdentityMatchCandidateContext(ctx, candidate, actor) //nolint:dogsled // This helper exposes only the error.
+	return err
 }

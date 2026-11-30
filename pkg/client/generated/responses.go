@@ -293,6 +293,16 @@ type CompleteGoogleCardDAVAuthorizationErrorResponseJSON = ErrorResponse
 
 type CompleteGoogleCardDAVAuthorizationErrorResponseJSONDefault = ErrorResponse
 
+type ReconcileCardDAVParticipantBindingsResponse = CardDAVParticipantBindingResult
+
+type ReconcileCardDAVParticipantBindingsErrorResponse = ErrorResponse
+
+type ReconcileCardDAVParticipantBindingsErrorResponseJSON = ErrorResponse
+
+type ReconcileCardDAVParticipantBindingsErrorResponseJSON503 = ErrorResponse
+
+type ReconcileCardDAVParticipantBindingsErrorResponseJSONDefault = ErrorResponse
+
 type UnpublishCardDAVPersonResponse = CardDAVPublicationResponse
 
 type UnpublishCardDAVPersonErrorResponse = ErrorResponse
@@ -668,6 +678,22 @@ type GetCLIMessageThreadErrorResponseJSON413 = ErrorResponse
 type GetCLIMessageThreadErrorResponseJSON503 = ErrorResponse
 
 type GetCLIMessageThreadErrorResponseJSONDefault = ErrorResponse
+
+type ExportCLIMessagesResponse = []byte
+
+type ExportCLIMessagesErrorResponse = ErrorResponse
+
+type ExportCLIMessagesErrorResponseJSON = ErrorResponse
+
+type ExportCLIMessagesErrorResponseJSON403 = ErrorResponse
+
+type ExportCLIMessagesErrorResponseJSON404 = ErrorResponse
+
+type ExportCLIMessagesErrorResponseJSON500 = ErrorResponse
+
+type ExportCLIMessagesErrorResponseJSON503 = ErrorResponse
+
+type ExportCLIMessagesErrorResponseJSONDefault = ErrorResponse
 
 type RebuildCLIFTSResponse = []byte
 
@@ -2729,9 +2755,11 @@ type FindContactCandidatesErrorResponseJSONDefault = ErrorResponse
 
 type CreateStandalonePersonResponse = Person
 
+type CreateStandalonePersonResponseJSON = Person
+
 type CreateStandalonePersonErrorResponse = ErrorResponse
 
-type CreateStandalonePersonErrorResponseJSON = ErrorResponse
+type CreateStandalonePersonErrorResponseJSON = PersonCreateErrorResponse
 
 type CreateStandalonePersonErrorResponseJSON503 = ErrorResponse
 
@@ -4630,6 +4658,22 @@ type CompleteGoogleCardDAVAuthorizationResp struct {
 	JSONDefault  *CompleteGoogleCardDAVAuthorizationErrorResponseJSONDefault
 }
 
+type ReconcileCardDAVParticipantBindingsResp503Headers struct {
+	RetryAfter string `header:"Retry-After"`
+}
+
+type ReconcileCardDAVParticipantBindingsResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *ReconcileCardDAVParticipantBindingsResponse
+	JSON400      *ReconcileCardDAVParticipantBindingsErrorResponse
+	JSON500      *ReconcileCardDAVParticipantBindingsErrorResponseJSON
+	JSON503      *ReconcileCardDAVParticipantBindingsErrorResponseJSON503
+	Headers503   *ReconcileCardDAVParticipantBindingsResp503Headers
+	JSONDefault  *ReconcileCardDAVParticipantBindingsErrorResponseJSONDefault
+}
+
 type UnpublishCardDAVPersonResp503Headers struct {
 	RetryAfter string `header:"Retry-After"`
 }
@@ -5069,6 +5113,19 @@ type GetCLIMessageThreadResp struct {
 	JSON413      *GetCLIMessageThreadErrorResponseJSON413
 	JSON503      *GetCLIMessageThreadErrorResponseJSON503
 	JSONDefault  *GetCLIMessageThreadErrorResponseJSONDefault
+}
+
+type ExportCLIMessagesResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON400      *ExportCLIMessagesErrorResponse
+	JSON401      *ExportCLIMessagesErrorResponseJSON
+	JSON403      *ExportCLIMessagesErrorResponseJSON403
+	JSON404      *ExportCLIMessagesErrorResponseJSON404
+	JSON500      *ExportCLIMessagesErrorResponseJSON500
+	JSON503      *ExportCLIMessagesErrorResponseJSON503
+	JSONDefault  *ExportCLIMessagesErrorResponseJSONDefault
 }
 
 type RebuildCLIFTSResp struct {
@@ -6613,6 +6670,10 @@ type FindContactCandidatesResp struct {
 	JSONDefault  *FindContactCandidatesErrorResponseJSONDefault
 }
 
+type CreateStandalonePersonResp200Headers struct {
+	ETag string `header:"ETag"`
+}
+
 type CreateStandalonePersonResp201Headers struct {
 	ETag string `header:"ETag"`
 }
@@ -6621,7 +6682,9 @@ type CreateStandalonePersonResp struct {
 	HTTPResponse *http.Response
 	Body         []byte
 	StatusCode   int
-	JSON201      *CreateStandalonePersonResponse
+	JSON200      *CreateStandalonePersonResponse
+	Headers200   *CreateStandalonePersonResp200Headers
+	JSON201      *CreateStandalonePersonResponseJSON
 	Headers201   *CreateStandalonePersonResp201Headers
 	JSON400      *CreateStandalonePersonErrorResponse
 	JSON409      *CreateStandalonePersonErrorResponseJSON

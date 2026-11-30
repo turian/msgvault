@@ -69,7 +69,11 @@ func mcpOperationDescribed(operationID string) bool {
 		"listDeletions", "getDeletion",
 		"createImportJob", "getImportJob",
 		"listLoops", "markLoopDone", "snoozeLoop", "reopenLoop",
-		"getPersonStructuredProfile", "patchPersonStructuredProfile", "getPersonProfileHistory", "getPersonProfileMediaContent":
+		"listPersonAttributes", "setPersonAttribute", "clearPersonAttribute",
+		"listAttributeDefinitions", "getAttributeDefinition", "createAttributeDefinition",
+		"patchAttributeDefinition", "deleteAttributeDefinition",
+		"getPersonStructuredProfile", "patchPersonStructuredProfile", "getPersonProfileHistory", "getPersonProfileMediaContent",
+		"getOperationStatus", "listOperationRuns", "getOperationRun":
 		return true
 	default:
 		return false

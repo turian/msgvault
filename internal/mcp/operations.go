@@ -41,11 +41,12 @@ func (e *OperationRefusalError) Error() string { return e.Code }
 type OperationFamily string
 
 const (
-	OperationFamilySources OperationFamily = "sources"
-	OperationFamilyRecords OperationFamily = "records"
-	OperationFamilyLoops   OperationFamily = "loops"
-	OperationFamilyImports OperationFamily = "imports"
-	OperationFamilyCurated OperationFamily = "curated"
+	OperationFamilySources    OperationFamily = "sources"
+	OperationFamilyRecords    OperationFamily = "records"
+	OperationFamilyLoops      OperationFamily = "loops"
+	OperationFamilyImports    OperationFamily = "imports"
+	OperationFamilyCurated    OperationFamily = "curated"
+	OperationFamilyAttributes OperationFamily = "attributes"
 )
 
 type operationalDefinition struct {
@@ -62,7 +63,7 @@ type chunkedOperation struct {
 // Roots are built once, independent of capability combinations. Selecting any
 // subset retains pointer identity for the official SDK's shared schema cache.
 var fixedOperationalDefinitions = sync.OnceValue(func() []operationalDefinition {
-	return append(append(append(append(append(sourceOperationalDefinitions(), loopOperationalDefinitions()...), deletionReviewOperationalDefinitions()...), personRecordDefinitions()...), personExportDefinitions()...), importJobDefinitions()...)
+	return slices.Concat(sourceOperationalDefinitions(), loopOperationalDefinitions(), deletionReviewOperationalDefinitions(), personRecordDefinitions(), personExportDefinitions(), importJobDefinitions(), recordAttributeDefinitions(), operationRunDefinitions())
 })
 
 func operationalCatalog(opts ServeOptions, allowWrites bool) []operationalDefinition {
@@ -96,18 +97,7 @@ func operationalOutputSchema(output *jsonschema.Schema) *jsonschema.Schema {
 		"error":                        stringSchema("Fixed public refusal code"),
 		"operation_may_have_completed": {Type: "boolean"},
 	}, "error")
-	failure.Schema = ""
-	success := *output
-	success.Schema = ""
-	success.Defs = nil
-	success.Definitions = nil
-	return &jsonschema.Schema{
-		Schema:      schema202012,
-		Type:        "object",
-		Defs:        output.Defs,
-		Definitions: output.Definitions,
-		AnyOf:       []*jsonschema.Schema{&success, failure},
-	}
+	return successOrFailureOutputSchema(output, failure)
 }
 
 func (d operationalDefinition) bind(backend OperationBackend, downloads *downloadCache) func(context.Context, toolRequest) (*toolResult, error) {

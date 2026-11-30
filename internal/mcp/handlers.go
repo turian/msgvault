@@ -968,6 +968,9 @@ func (h *handlers) searchMessageBodiesHybrid(
 	ctx context.Context, args map[string]any,
 	queryStr string, parsed *search.Query, mode string, explain bool,
 ) (*toolResult, error) {
+	if parsed.IncludeCold {
+		return toolErrorResult("include:cold is available only for lexical search; use search_message_bodies or search_metadata"), nil
+	}
 	if h.hybridSearcher != nil {
 		return h.searchMessageBodiesHybridViaSearcher(ctx, args, queryStr, parsed, mode, explain)
 	}
@@ -2355,9 +2358,6 @@ func (h *handlers) stageDeletion(ctx context.Context, req toolRequest) (*toolRes
 		targets, matched, err = resolver.GetDeletionTargetsBySearchBounded(ctx, q, filter, mode, maxStageDeletionResults+1)
 		if err == nil && mode == query.DeletionSearchFast && matched == 0 && q.HasTextTerms() {
 			targets, matched, err = resolver.GetDeletionTargetsBySearchBounded(ctx, q, filter, query.DeletionSearchDeep, maxStageDeletionResults+1)
-		}
-		if errors.Is(err, daemonclient.ErrBoundedDeletionSearchUnsupported) {
-			return toolErrorResult(err.Error()), nil
 		}
 		if err != nil {
 			return dependencyError("search messages for deletion", err)

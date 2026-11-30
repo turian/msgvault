@@ -6,7 +6,7 @@ DOWNLOAD_RETRY ?=
 .DEFAULT_GOAL := help
 
 VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
-COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
+COMMIT := $(shell git rev-parse HEAD 2>/dev/null || echo "unknown")
 BUILD_DATE := $(shell date -u +"%Y-%m-%dT%H:%M:%SZ")
 
 # Public PostHog ingest key for anonymous telemetry. Builds without it, such as
@@ -548,6 +548,11 @@ docs-build:
 # Serve the complete site locally with the same layout used by deployment.
 docs-serve: docs-build
 	cd docs && uv run --frozen python -m http.server 8000 --bind 127.0.0.1 --directory site
+
+# Fold changelog fragments into a release
+.PHONY: changelog-release
+changelog-release:
+	python3 docs/scripts/changelog.py release "$(RELEASE_VERSION)" "$(RELEASE_DATE)"
 
 # Check docs sources and build output
 docs-check:

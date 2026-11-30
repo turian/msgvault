@@ -54,7 +54,7 @@ func TestGetSettingsUsesAllowlistETagAndSecretStates(t *testing.T) {
 	requirements.NotNil(byKey["vector.embeddings.api_format"].Value)
 	requirements.NotNil(byKey["vector.embeddings.api_format"].Value.String)
 	assertions.Equal("openai", *byKey["vector.embeddings.api_format"].Value.String)
-	assertions.Equal([]string{"openai", "voyage-contextual"}, byKey["vector.embeddings.api_format"].Options)
+	assertions.Equal([]string{"openai", "kit", "voyage-contextual"}, byKey["vector.embeddings.api_format"].Options)
 	requirements.NotNil(byKey["vector.embeddings.document_prefix"].Value)
 	requirements.NotNil(byKey["vector.embeddings.document_prefix"].Value.String)
 	assertions.Equal("search_document: ", *byKey["vector.embeddings.document_prefix"].Value.String)
@@ -1006,6 +1006,36 @@ include_video = true
 	assertions.True(*byKey["vector.multimodal.include_video"].Value.Boolean)
 	assertions.True(byKey["vector.multimodal.api_key_env"].ReadOnly)
 	assertions.NotContains(resp.Body.String(), "synthetic-key-value")
+}
+
+func TestSettingsVisualProviders(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ provider, endpoint, model string }{
+		{"kit", "https://embed.example.com/v1", "custom-model"},
+		{"vertex", "https://us-central1-aiplatform.googleapis.com/v1/projects/test/locations/us-central1/publishers/google/models", "gemini-embedding-2"},
+	} {
+		t.Run(tc.provider, func(t *testing.T) {
+			t.Parallel()
+			srv, _ := newSettingsTestServer(t, "")
+			get := performSettingsRequest(t, srv, http.MethodGet, settingsPath, nil, "", "")
+			require.Equal(t, http.StatusOK, get.Code, get.Body.String())
+			var body SettingsResponse
+			require.NoError(t, json.Unmarshal(get.Body.Bytes(), &body))
+			settings := settingsByKey(body.Settings)
+			assert.Equal(t, []string{"voyage", "kit", "vertex"}, settings["vector.multimodal.provider"].Options)
+			assert.Empty(t, settings["vector.multimodal.model"].Options)
+			payload := fmt.Sprintf(`{"updates":[{"key":"vector.multimodal.enabled","value":{"boolean":true}},{"key":"vector.multimodal.provider","value":{"string":%q}},{"key":"vector.multimodal.endpoint","value":{"string":%q}},{"key":"vector.multimodal.model","value":{"string":%q}}]}`, tc.provider, tc.endpoint, tc.model)
+			patched := patchSettings(t, srv, payload)
+			require.Equal(t, http.StatusOK, patched.Code, patched.Body.String())
+			get = performSettingsRequest(t, srv, http.MethodGet, settingsPath, nil, "", "")
+			require.Equal(t, http.StatusOK, get.Code, get.Body.String())
+			require.NoError(t, json.Unmarshal(get.Body.Bytes(), &body))
+			settings = settingsByKey(body.Settings)
+			assert.True(t, *settings["vector.multimodal.enabled"].Value.Boolean)
+			assert.Equal(t, tc.provider, *settings["vector.multimodal.provider"].Value.String)
+			assert.Equal(t, tc.model, *settings["vector.multimodal.model"].Value.String)
+		})
+	}
 }
 
 func TestPatchSettingsRequiresMatchingETag(t *testing.T) {
@@ -2282,4 +2312,26 @@ func TestSettingsLocalEmbeddingsRejectsProviderCredentials(t *testing.T) {
 	require.NoError(err)
 	assert.False(loaded.Vector.Embeddings.LocalOnly)
 	assert.Equal("http://127.0.0.1:11434/v1", loaded.Vector.Embeddings.Endpoint)
+}
+
+func TestSettingsPatchPreservesConversationPolicy(t *testing.T) {
+	requirements := require.New(t)
+	assertions := assert.New(t)
+
+	for _, body := range []string{"", "[beeper]\nmax_participants=0\n[slack]\nmax_participants=17\n[discord]\nmax_participants=25\n[teams]\nmax_participants=31\n[conversation_policy]\nactivity_window_days=13\n[[conversation_policy.overrides]]\nsource_type='slack'\nsource_identifier='T_EXAMPLE:U_EXAMPLE'\nconversation_id='room'\ntier='cold'\n"} {
+		srv, path := newSettingsTestServer(t, body)
+		before, err := config.Load(path, "")
+		requirements.NoError(err)
+		get := performSettingsRequest(t, srv, http.MethodGet, settingsPath, nil, "", "")
+		requirements.Equal(http.StatusOK, get.Code, get.Body.String())
+		resp := patchSettings(t, srv, `{"updates":[{"key":"beeper.media_max_participants","value":{"integer":12}},{"key":"web.theme","value":{"string":"dark"}}]}`)
+		requirements.Equal(http.StatusOK, resp.Code, resp.Body.String())
+		after, err := config.Load(path, "")
+		requirements.NoError(err)
+		assertions.Equal(before.ConversationPolicySettings(), after.ConversationPolicySettings())
+		if body == "" {
+			assertions.Zero(after.Beeper.MaxParticipants)
+			assertions.Equal(180, after.ConversationPolicy.ActivityWindowDays)
+		}
+	}
 }

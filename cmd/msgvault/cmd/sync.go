@@ -72,7 +72,7 @@ func runSyncIncrementalLocal(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return usageErr(cmd, err)
 	}
-	s, cleanup, err := openWritableStoreAndInitForInvocation(cmd.Context(), state)
+	s, cleanup, err := openConversationPolicyWriterForInvocation(cmd.Context(), state)
 	if err != nil {
 		return err
 	}
@@ -321,6 +321,11 @@ func runIncrementalSync(ctx context.Context, s *store.Store, getOAuthMgr func(ct
 
 	// Set up sync options
 	opts := sync.DefaultOptions()
+	skipSpamTrash, err := gmailSkipsSpamTrash(ctx, cfg, s, source)
+	if err != nil {
+		return err
+	}
+	opts.GmailSkipSpamTrash = skipSpamTrash
 	opts.AttachmentsDir = cfg.AttachmentsDir()
 
 	// Create syncer with progress reporter

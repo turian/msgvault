@@ -105,35 +105,22 @@ func TestInitSchemaUnlessCurrentPostgreSQLFallsThroughToFullInitializer(t *testi
 	}
 }
 
-func TestSchemaVersionCandidateRightIndexUpgrade(t *testing.T) {
+func TestSchemaVersionIndexUpgrade(t *testing.T) {
 	require := require.New(t)
 	f := storetest.New(t)
-	if !f.Store.IsPostgreSQL() {
-		t.Skip("PostgreSQL index check")
+	index := "idx_calendar_events_series_id"
+	query := `SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_calendar_events_series_id'`
+	if f.Store.IsPostgreSQL() {
+		index = "idx_identity_match_candidates_right"
+		query = `SELECT count(*) FROM pg_indexes WHERE schemaname = current_schema() AND indexname = 'idx_identity_match_candidates_right'`
 	}
-	_, err := f.Store.DB().ExecContext(t.Context(), "DROP INDEX idx_identity_match_candidates_right")
+	_, err := f.Store.DB().ExecContext(t.Context(), "DROP INDEX "+index)
 	require.NoError(err)
 	require.NoError(f.Store.InitSchemaContext(t.Context()))
 	require.NoError(f.Store.ValidateSchemaContext(t.Context()))
 	var count int
-	require.NoError(f.Store.DB().QueryRowContext(t.Context(), `SELECT count(*) FROM pg_indexes WHERE schemaname = current_schema() AND indexname = 'idx_identity_match_candidates_right'`).Scan(&count))
+	require.NoError(f.Store.DB().QueryRowContext(t.Context(), query).Scan(&count))
 	assert.Equal(t, 1, count)
-}
-
-func TestCalendarSeriesIndexRecreated(t *testing.T) {
-	require := require.New(t)
-	f := storetest.New(t)
-	if f.Store.IsPostgreSQL() {
-		t.Skip("SQLite index check")
-	}
-	ctx := t.Context()
-	_, err := f.Store.DB().ExecContext(ctx, `DROP INDEX IF EXISTS idx_calendar_events_series_id`)
-	require.NoError(err)
-	require.NoError(f.Store.InitSchemaContext(ctx))
-	query := `SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_calendar_events_series_id'`
-	var count int
-	require.NoError(f.Store.DB().QueryRowContext(ctx, query).Scan(&count))
-	require.Equal(1, count)
 }
 
 func TestSchemaVersionMeetingDecisionsPreviousUpgrade(t *testing.T) {
@@ -439,6 +426,13 @@ var (
 		47: "446ac2e639d0c49992e416072be4c2d80544325b30d1e90d6e5cee0db2ea7896",
 		48: "07dd36cdfff6c46735a6db924e0f9e3701dd68d8fec798f196c894ba7cdc948d",
 		49: "aba299e2311d826c1db938c2461c3bc9a8d844065695c4f6548af4e0d9a32df8",
+		50: "347d939adf66868ab2e3e0428fb71339805a692ef2d96da15f831d51ac2f91ee",
+		51: "be6aeefda5719ca9d57a36685681616c98dcf69b88532f64a48edafb87b32542",
+		52: "3c63d99a3e32b40e22fc4a247bd230991b69cafb8915715979808079fc1d7e2b",
+		53: "c485d329120714c22ffb5d776959e79c4e532b1e692f4e595175864a8641ec18",
+		54: "38d996c20f84a709ef4767ca61122ac2da4082639134c7bfd04dce9532ae18ed",
+		55: "b083b22e40f0df982448a724e273fbe00051560d023afb80d0f928fce1d86a03",
+		56: "0cdb5a3252457cad8382cf6012f01a6ba5dd25b912dcf06d2322d64d6060033d",
 	}
 	schemaContractPostgresDigests = []string{
 		1:  "7c554ff06468af9bf30950e6e4f2954b52f84d7dd0e6708f4fdd932fda007ed3",
@@ -485,6 +479,13 @@ var (
 		47: "7f0413f60ff0523e71e0a7c2fbd6e52ff87148c1807e6b7d792bafeecb61bc5a",
 		48: "88e0cabb45d64a8274c254a16a8c5990205c16f8eeca807a579cb38d336bcf04",
 		49: "26e862477d035b98f3c45c39dc90d03383e5adc4bd148790c0efd0b27900ce8c",
+		50: "504e4433a0f6934a24e064cd5605296ec98e2baced32c20584932552130b2f67",
+		51: "a65d923d424b937fa2e2c8a9fc4f1c4ad520e2a529bd3133757c69583008e673",
+		52: "5e8fb6be0c8d3d43ac51d8944eb6ff54dddb40305690ac6ddfb6526c7b495f20",
+		53: "c855654fa827bae1481e147fb34676bf914a72419e57980592b0b4ea427142e8",
+		54: "30e7184196e70d2d3d9de5745c7ca5fdd295db46d350b702f9bba185cc7f3b57",
+		55: "92dba0105ebf19b1405cf6398edbe46dbbd755de89a9d877e96610e4d0a9c9e2",
+		56: "cc39849ff3ca30ca855f283580614a89a8f4a311ab362418fedbbc926afcf556",
 	}
 )
 

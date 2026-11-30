@@ -147,6 +147,7 @@ CREATE TABLE IF NOT EXISTS carddav_sync_runs (
     created       INTEGER NOT NULL DEFAULT 0 CHECK (created >= 0),
     updated       INTEGER NOT NULL DEFAULT 0 CHECK (updated >= 0),
     removed       INTEGER NOT NULL DEFAULT 0 CHECK (removed >= 0),
+    binding_conflicts INTEGER CHECK (binding_conflicts IS NULL OR binding_conflicts >= 0),
     error_code    TEXT NOT NULL DEFAULT '' CHECK (
         error_code = '' OR (length(error_code) <= 64 AND
                             substr(error_code, 1, 1) GLOB '[a-z]' AND
@@ -399,6 +400,7 @@ CREATE TABLE IF NOT EXISTS person_carddav_inference_state (
 CREATE TABLE IF NOT EXISTS person_participants (
     person_id      INTEGER NOT NULL REFERENCES persons(id) ON DELETE CASCADE,
     participant_id INTEGER NOT NULL REFERENCES participants(id) ON DELETE CASCADE,
+    carddav_owned BOOLEAN NOT NULL DEFAULT FALSE,
     PRIMARY KEY (person_id, participant_id),
     UNIQUE(participant_id)
 );
@@ -1596,6 +1598,8 @@ CREATE TABLE IF NOT EXISTS attachments (
     size INTEGER,
 
     -- Content-addressed storage (deduplication)
+    -- A row holds archived bytes only when content_hash is set. A hashless
+    -- storage_path is a source locator or placeholder, never archived bytes.
     content_hash TEXT,              -- SHA-256 of content
     storage_path TEXT NOT NULL,     -- relative path: ab/abcd1234...
 
@@ -2818,7 +2822,7 @@ CREATE TABLE IF NOT EXISTS person_attribute_values (
     -- the portable CHECK below only pins separator positions and length.
     value_date        TEXT,
     value_timestamp   DATETIME,
-    value_json        JSON,
+    value_json        TEXT,
     value_record_type TEXT,
     value_record_id   INTEGER,
     active_from       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -3013,7 +3017,7 @@ CREATE TABLE IF NOT EXISTS organization_attribute_values (
     value_boolean     BOOLEAN,
     value_date        TEXT,
     value_timestamp   DATETIME,
-    value_json        JSON,
+    value_json        TEXT,
     value_record_type TEXT,
     value_record_id   INTEGER,
     active_from       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -4312,7 +4316,7 @@ CREATE INDEX IF NOT EXISTS idx_docbank_attachments_ready
 CREATE INDEX IF NOT EXISTS idx_docbank_attachment_receipts
  ON docbank_attachment_deliveries(content_hash, state);
 
--- Staged chat policy. Missing rows remain full for backwards compatibility.
+-- Chat policy. Supported chat sources need a policy row for default search.
 CREATE TABLE IF NOT EXISTS conversation_policy (
  conversation_id INTEGER PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
  effective_tier TEXT NOT NULL DEFAULT 'full' CHECK (effective_tier IN ('full','cold','stub','skip')),

@@ -32,6 +32,7 @@ import (
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/deletion"
 	"go.kenn.io/msgvault/internal/discord"
+	"go.kenn.io/msgvault/internal/export"
 	"go.kenn.io/msgvault/internal/gcal"
 	"go.kenn.io/msgvault/internal/gmail"
 	"go.kenn.io/msgvault/internal/granola"
@@ -143,6 +144,9 @@ var runDerivedCacheSubprocess = func(ctx context.Context, analyticsDir string) e
 }
 
 var (
+	prepareServeAnalyticsEngine         = prepareDaemonAnalyticsEngine
+	registerServePersonEnrichmentJob    = registerPersonEnrichmentJob
+	startServeVectorInit                = startVectorInit
 	importDiscordSourceForScheduledRun  = importDiscordSource
 	rebuildCacheAfterScheduledSourceRun = rebuildCacheAfterScheduledSync
 	startServeAPIServer                 = func(server *api.Server, listener net.Listener) error {
@@ -285,11 +289,9 @@ func runServe(cmd *cobra.Command, args []string) error {
 	}()
 	telemetryReporter := telemetry.NewReporterOrDisabled(telemetry.Options{
 		DataDir: cfg.Data.DataDir, Version: Version, Commit: Commit,
-	}, logger)
+	})
 	defer func() {
-		if err := telemetryReporter.Close(); err != nil {
-			logger.Warn("close telemetry reporter", "error", err)
-		}
+		_ = telemetryReporter.Close()
 	}()
 	setStartupPhase := func(phase string) {
 		if err := ownership.SetStartupPhase(phase); err != nil {
@@ -345,6 +347,9 @@ func runServe(cmd *cobra.Command, args []string) error {
 	if err := recoverNativeOperationRunsAtStartup(cmd.Context(), s, logger); err != nil {
 		return err
 	}
+	if err := initializeConversationPolicy(cmd.Context(), s, cfg, time.Now()); err != nil {
+		return err
+	}
 	// Legacy [identity] migration is deferred to the first scheduled sync's
 	// runPostSourceCreateMigrations call, which fires AFTER that sync's
 	// confirmDefaultIdentity. Calling the migration here would race
@@ -394,6 +399,40 @@ func runServe(cmd *cobra.Command, args []string) error {
 		}
 		cacheRefresherShutdown = true
 	}()
+	lastPolicyRevision, err := s.ConversationPolicyRevision(ctx)
+	if err != nil {
+		return err
+	}
+	policyTicks := time.NewTicker(time.Minute)
+	policyDone := make(chan struct{})
+	go func() {
+		defer close(policyDone)
+		runConversationPolicyRuntime(ctx, s, currentConversationPolicySettingsSource(state), policyTicks.C, func(err error) {
+			if err != nil && ctx.Err() == nil {
+				logger.Warn("conversation policy refresh incomplete; the next tick retries", "error", err)
+			}
+			// Existing cache admission rejects stale revisions while this rebuild runs.
+			if ctx.Err() == nil {
+				revision, readErr := s.ConversationPolicyRevision(ctx)
+				if readErr == nil && revision != lastPolicyRevision {
+					lastPolicyRevision = revision
+					if cfg.Analytics.AutoBuildCache && !s.IsPostgreSQL() {
+						cacheRefresher.Request("conversation-policy")
+					}
+				}
+			}
+		})
+	}()
+	defer func() {
+		policyTicks.Stop()
+		cancel()
+		select {
+		case <-policyDone:
+		case <-time.After(serveAPIShutdownTimeout):
+			resourceCleanupSafe = false
+			logger.Warn("conversation policy refresh did not stop; retaining archive resources")
+		}
+	}()
 	blobStore := attachmentMaint.blob
 
 	// Vector misconfiguration still fails startup fast; the expensive
@@ -413,7 +452,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	engine, analyticsMode, cacheOutcome, analyticsAsync, engineErr := prepareDaemonAnalyticsEngine(
+	engine, analyticsMode, cacheOutcome, analyticsAsync, engineErr := prepareServeAnalyticsEngine(
 		ctx, cfg, s, startupCacheIntent,
 	)
 	if startupCacheIntent != startupCacheBuildIntentNone && !analyticsAsync {
@@ -607,7 +646,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 	); err != nil {
 		return fmt.Errorf("schedule people sweep: %w", err)
 	}
-	if err := registerPersonEnrichmentJob(
+	if err := registerServePersonEnrichmentJob(
 		ctx, sched, s, cfg.People.Enrichment, personEnrichmentRuntimeCredentials{
 			Suppression: personEnrichmentEnvironmentLookup(cfg),
 			Provider:    personEnrichmentProviderCredentialLookup(cfg),
@@ -1084,6 +1123,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 			return runDaemonSQLQueryWithJobs(requestCtx, cfg, s, nil, sql, daemonSQLQueryOptions{fresh: fresh, archiveOnly: true}, cacheJobs)
 		},
 		CacheBuildStatusReader:        cacheJobs.status,
+		BackupQuiesce:                 daemonBackupQuiesce(cacheRefresher, cacheJobs, cfg.AnalyticsDir()),
 		ShutdownToken:                 ownership.shutdownToken,
 		ShutdownFunc:                  cancel,
 		Scheduler:                     schedAdapter,
@@ -1190,7 +1230,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 			logger.Info("background daemon idle shutdown enabled", "timeout", cfg.Server.DaemonIdleTimeout)
 		}
 
-		vectorInit = startVectorInit(
+		vectorInit = startServeVectorInit(
 			ctx, s, dbPath,
 			combineWorkTrackers(idleTracker, labelWorkTracker(operationGate, "background embedding work")),
 			apiServer, sched, blobStore,
@@ -1371,6 +1411,10 @@ func reconcileCardDAVSchedulerJob(sched *scheduler.Scheduler, cardDAVConfig conf
 		Name: jobName, Schedule: cardDAVConfig.Schedule,
 		Run: invocationBoundJobRun(state, func(ctx context.Context) error {
 			_, err := service.Sync(ctx, carddav.SyncOptions{Trigger: store.CardDAVSyncTriggerScheduled})
+			// Completed books remain committed after cancellation.
+			if refreshErr := rebuildCacheAfterScheduledSync(context.WithoutCancel(ctx), jobName); refreshErr != nil {
+				logger.Error("identity cache refresh failed", "error", refreshErr)
+			}
 			return recordSyncAttempt(ctx, "carddav", name, err)
 		}),
 	}); err != nil {
@@ -1605,6 +1649,8 @@ func runDaemonSQLQueryWithJobs(
 		if err != nil {
 			return nil, nil, err
 		}
+		duckOptions.PolicyStore = s
+		duckOptions.ConversationPolicyRevision = s.ConversationPolicyRevision
 		duckEngine, err := query.NewArchiveDuckDBEngine(ctx, c.AnalyticsDir(), duckOptions)
 		if err != nil {
 			if errors.Is(err, query.ErrCacheUnavailable) {
@@ -1904,6 +1950,8 @@ func openDaemonDuckDBEngine(ctx context.Context, c *config.Config, s *store.Stor
 	if err != nil {
 		return nil, err
 	}
+	options.PolicyStore = s
+	options.ConversationPolicyRevision = s.ConversationPolicyRevision
 	return query.NewDuckDBEngine(ctx, c.AnalyticsDir(), c.DatabaseDSN(), s.DB(), options)
 }
 
@@ -2039,6 +2087,11 @@ func (a *storeAPIAdapter) invocationContext(ctx context.Context) context.Context
 		state.logger = a.logger
 	}
 	return withInvocation(ctx, state)
+}
+
+// OpenMessageExport serves GET /api/v1/cli/messages/export.
+func (a *storeAPIAdapter) OpenMessageExport(ctx context.Context, request export.MessagesRequest) (*export.MessagesExport, error) {
+	return export.OpenMessages(ctx, a.store, request)
 }
 
 func (a *storeAPIAdapter) GrantPersonMatchConsentContext(ctx context.Context, disclosure personmatch.Disclosure, actor string, mutationGate func(context.Context) (func(), error)) (*store.PersonMatchConsent, bool, error) {
@@ -2579,6 +2632,9 @@ func cliSyncSubprocessArgs(req api.CLISyncRequest) []string {
 		if req.NoResume {
 			args = append(args, "--noresume")
 		}
+		if req.RefreshLabels {
+			args = append(args, "--refresh-labels")
+		}
 		if req.Before != "" {
 			args = append(args, "--before", req.Before)
 		}
@@ -2739,6 +2795,9 @@ func (a *storeAPIAdapter) runCLICommandWithRunner(
 	}
 	if api.IsCLIRunEmbeddingsOptimize(req.Args) {
 		return a.runCLIEmbeddingsOptimize(ctx, req, emit)
+	}
+	if len(req.Args) >= 2 && req.Args[0] == "policy" && (req.Args[1] == "set" || req.Args[1] == "reset") {
+		defer func() { runErr = errors.Join(runErr, a.queueCacheRefreshAfterManualSync(false, false)) }()
 	}
 	if manualSyncCLICommand(req.Args) || commentWriteCLICommand(req.Args) {
 		defer func() {
@@ -3000,32 +3059,8 @@ func (a *storeAPIAdapter) BackupDatabaseContext(ctx context.Context, dst string)
 	return a.store.BackupDatabaseContext(ctx, dst)
 }
 
-// CountMessagesBySourceContext counts every source's messages in one pass
-// for account listings.
-func (a *storeAPIAdapter) CountMessagesBySourceContext(ctx context.Context) (map[int64]store.SourceMessageCounts, error) {
-	return a.store.CountMessagesBySourceContext(ctx)
-}
-
-func (a *storeAPIAdapter) CountMessagesForSource(sourceID int64) (int64, error) {
-	return a.store.CountMessagesForSource(sourceID)
-}
-
-func (a *storeAPIAdapter) CountMessagesForSourceContext(
-	ctx context.Context,
-	sourceID int64,
-) (int64, error) {
-	return a.store.CountMessagesForSourceContext(ctx, sourceID)
-}
-
-func (a *storeAPIAdapter) CountSourceDeletedMessages(sourceIDs ...int64) (int64, error) {
-	return a.store.CountSourceDeletedMessages(sourceIDs...)
-}
-
-func (a *storeAPIAdapter) CountSourceDeletedMessagesContext(
-	ctx context.Context,
-	sourceIDs ...int64,
-) (int64, error) {
-	return a.store.CountSourceDeletedMessagesContext(ctx, sourceIDs...)
+func (a *storeAPIAdapter) SourceMessageCountsContext(ctx context.Context) (map[int64]store.SourceMessageCounts, error) {
+	return a.store.SourceMessageCountsContext(ctx)
 }
 
 func (a *storeAPIAdapter) ListSources(sourceType string) ([]*store.Source, error) {
@@ -4020,10 +4055,12 @@ func (a *storeAPIAdapter) RefreshIdentityDatasets(ctx context.Context) (int64, e
 		return 0, api.ErrIdentityCacheUnsupported
 	}
 	if err := runDerivedCacheSubprocess(ctx, a.analyticsDir); err != nil {
+		a.QueueCardDAVIdentityCacheRefresh(ctx)
 		return 0, err
 	}
 	state, err := query.ReadCacheSyncState(a.analyticsDir)
 	if err != nil {
+		a.QueueCardDAVIdentityCacheRefresh(ctx)
 		return 0, fmt.Errorf("read refreshed cache revision: %w", err)
 	}
 	if a.activateAnalyticsCache != nil {
@@ -4032,6 +4069,16 @@ func (a *storeAPIAdapter) RefreshIdentityDatasets(ctx context.Context) (int64, e
 		}
 	}
 	return state.IdentityRevision, nil
+}
+
+func (a *storeAPIAdapter) QueueCardDAVIdentityCacheRefresh(ctx context.Context) {
+	if daemonCacheRefresher == nil {
+		return
+	}
+	// The identity write is durable even when the request or sync context ends.
+	if err := rebuildCacheAfterScheduledSync(context.WithoutCancel(a.invocationContext(ctx)), "carddav"); err != nil {
+		repairLogger(a.logger).Warn("failed to queue CardDAV identity cache recovery", "error", err)
+	}
 }
 
 func (a *storeAPIAdapter) GetActiveSyncReadOnly(ctx context.Context, sourceID int64) (*store.SyncRun, error) {
@@ -4692,15 +4739,20 @@ func runScheduledGmailSync(ctx context.Context, email string, src *store.Source,
 	}
 	defer func() { _ = client.Close() }()
 
-	opts := sync.DefaultOptions()
-	opts.AttachmentsDir = cfg.AttachmentsDir()
-
-	syncer := newMessageSyncer(client, s, opts, state).WithLogger(logger)
-
 	source, err := s.GetOrCreateSource(sourceTypeGmail, accountEmail)
 	if err != nil {
 		return nil, fmt.Errorf("get source: %w", err)
 	}
+
+	opts := sync.DefaultOptions()
+	opts.GmailSkipSpamTrash, err = gmailSkipsSpamTrash(ctx, cfg, s, source)
+	if err != nil {
+		return nil, err
+	}
+	opts.AttachmentsDir = cfg.AttachmentsDir()
+
+	syncer := newMessageSyncer(client, s, opts, state).WithLogger(logger)
+
 	// Auto-default-identity must run BEFORE the legacy migration retry
 	// — see comment in account_identity.go. serve is a daemon, so the
 	// confirmation message has no terminal; discard it. Helper logs any
@@ -4821,6 +4873,9 @@ func runScheduledTeamsSync(ctx context.Context, src *store.Source, s *store.Stor
 		return fmt.Errorf("post-source-create migrations: %w", err)
 	}
 
+	if err := refreshConversationPolicyForSync(ctx, s, currentConversationPolicySettingsSource(state), time.Now()); err != nil {
+		return err
+	}
 	client, err := newTeamsClient(ctx, cfg, logger, email)
 	if err != nil {
 		return err

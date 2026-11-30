@@ -287,6 +287,7 @@
   let displayOpen = $state(false);
   let personMessages = $state<MessagesTable>();
   let resultsWidth = $state(0);
+  let readingTitle = $state('');
   const displayState = $derived(exploreState.current.workspace === 'everything' ? exploreState : exploreState.current.workspace === 'relationships' ? personMessages?.state : undefined);
   const displayResultsWidth = $derived(exploreState.current.workspace === 'everything' ? resultsWidth : exploreState.current.workspace === 'relationships' ? personMessages?.resultsWidth ?? 0 : 0);
   const operationsController = new OperationsController(untrack(() => client));
@@ -468,6 +469,7 @@
   }
 
   let sidebarCollapsed = $state(readSidebarCollapsed());
+  const settingsOpen = $derived(exploreState.current.workspace === 'settings');
 
   function readSidebarCollapsed(): boolean {
     try {
@@ -513,7 +515,11 @@
   });
 
   $effect(() => {
-    document.title = `${workspaceLabel(exploreState.current.workspace)} · msgvault`;
+    const workspace = exploreState.current.workspace;
+    const meeting = archivedMeeting.detail?.id === archiveMeetingID ? archivedMeeting.detail : undefined;
+    const detail = archiveMeetingID !== undefined ? (meeting ? meeting.tab_title || '(untitled)' : '') :
+      workspace === 'everything' ? readingTitle : workspace === 'relationships' ? personMessages?.readingTitle ?? '' : '';
+    document.title = [detail, workspaceLabel(workspace), 'msgvault'].filter(Boolean).join(' · ');
   });
 
   $effect(() => {
@@ -1276,8 +1282,8 @@
   {#if !narrow}
     <AppSidebar
       active={exploreState.current.workspace}
-      collapsed={sidebarCollapsed}
-      showCollapseToggle
+      collapsed={sidebarCollapsed || settingsOpen}
+      showCollapseToggle={!settingsOpen}
       jobs={shellData.jobs}
       duplicateCount={shellData.duplicateCount}
       views={shellData.views}
@@ -1499,6 +1505,7 @@
             />
           {:else}
             <FilesWorkspace
+              onOpenTaskSettings={() => commitNavigation(tasksSettingsDestination())}
               bind:this={filesPage}
               onConfigureVisualSearch={openVisualAttachmentSettings}
               bind:submitted={loader.submitted}
@@ -1556,6 +1563,7 @@
           sources={shellData.jobs.sources}
           onAddSource={shellData.jobs.noSources ? addSource : undefined}
           bind:resultsWidth
+          bind:readingTitle
           {client}
           {exploreState}
           {loader}
@@ -1679,6 +1687,7 @@
   <FileViewer
     {client}
     file={contextualViewerFile}
+    onOpenTaskSettings={() => { contextualViewerFile = undefined; commitNavigation(tasksSettingsDestination()); }}
     returnFocus={contextualViewerReturnFocus}
     onClose={() => {
       void closeContextualViewer();

@@ -53,6 +53,8 @@ import type {
   CardDAVGoogleAuthorizeRequest,
   CardDAVGoogleAuthorizeResponse,
   CardDAVGoogleCallbackRequest,
+  CardDAVParticipantBindingOptions,
+  CardDAVParticipantBindingResult,
   CardDAVPublicationApprovalRequest,
   CardDAVPublicationPreviewResponse,
   CardDAVPublicationResponse,
@@ -127,6 +129,7 @@ import type {
   EndEmploymentBody,
   EndEmploymentPathParameters,
   ExplainPersonTierPathParameters,
+  ExportCLIMessagesParams,
   FactSummary,
   FastSearchParams,
   FileMetadataResponse,
@@ -927,6 +930,23 @@ export const completeGoogleCardDAVAuthorization = (
   );
 };
 /**
+ * @summary Preview, reconcile, or undo automatic CardDAV participant memberships
+ */
+export const reconcileCardDAVParticipantBindings = (
+  cardDAVParticipantBindingOptions: CardDAVParticipantBindingOptions,
+  options?: SecondParameter<typeof orvalFetch<CardDAVParticipantBindingResult>>,
+) => {
+  return orvalFetch<CardDAVParticipantBindingResult>(
+    {
+      url: `/api/v1/carddav/participant-bindings`,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      data: cardDAVParticipantBindingOptions,
+    },
+    options,
+  );
+};
+/**
  * @summary Unpublish a person from CardDAV
  */
 export const unpublishCardDAVPerson = (
@@ -1267,6 +1287,23 @@ export const getCLIMessageThread = (
 ) => {
   return orvalFetch<ThreadPage>(
     { url: `/api/v1/cli/message/thread`, method: "GET", params },
+    options,
+  );
+};
+/**
+ * @summary Stream messages in a time window as msgvault-message-export/1 JSON Lines
+ */
+export const exportCLIMessages = (
+  params: ExportCLIMessagesParams,
+  options?: SecondParameter<typeof orvalFetch<Blob>>,
+) => {
+  return orvalFetch<Blob>(
+    {
+      url: `/api/v1/cli/messages/export`,
+      method: "GET",
+      params,
+      responseType: "blob",
+    },
     options,
   );
 };
@@ -2942,7 +2979,7 @@ export const findContactCandidates = (
   );
 };
 /**
- * Creates a durable profile with a new vCard UID and user-curated contact data. Refuses contacts already present on a person or observed participant cluster. A title requires an organization. Does not publish to CardDAV.
+ * Creates a durable profile with a new vCard UID and user-curated contact data. With if_exists=return, returns a single matching person without updating it; otherwise refuses existing contacts. A title requires an organization. Does not publish to CardDAV.
  * @summary Create a person without message participants
  */
 export const createStandalonePerson = (
@@ -4537,7 +4574,7 @@ export const triggerSync = (
   );
 };
 /**
- * @summary Report a web, terminal UI, or interactive CLI usage event
+ * @summary Record an interface event
  */
 export const captureTelemetryEvent = (
   telemetryEventRequest: TelemetryEventRequest,

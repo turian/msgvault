@@ -456,10 +456,33 @@ it('keeps a failed Overview action error on Overview', async () => {
 });
 
 describe('SettingsWorkspace', () => {
-  it('lists the categories in order, Overview first, and opens the one it is given', async () => {
+  it('shows the Settings title while loading and after a failed request', async () => {
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    let reads = 0;
+    const { client, operationsController, onStatusChange } = fixture(settingsDoc(), async request => {
+      if (new URL(request.url).pathname === '/api/v1/settings' && request.method === 'GET' && ++reads === 1) {
+        await pending;
+        return Response.json({ message: 'Temporary settings read failure' }, { status: 503 });
+      }
+    });
+    render(SettingsWorkspace, { client, operationsController, onStatusChange, category: 'advanced' });
+    expect(screen.getByRole('heading', { name: 'Settings', level: 2 })).toBeDefined();
+    release();
+    await screen.findByText("Can't load settings");
+    expect(screen.getByRole('heading', { name: 'Settings', level: 2 })).toBeDefined();
+    await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    const sidebar = (await screen.findByRole('navigation', { name: 'Settings' })).closest('.kit-settings__sidebar') as HTMLElement;
+    expect(within(sidebar).getByRole('heading', { name: 'Settings', level: 2 })).toBeDefined();
+  });
+
+  it('titles Settings and lists the categories in order, opening the one it is given', async () => {
     const { client, operationsController, onStatusChange } = fixture();
     render(SettingsWorkspace, { client, operationsController, onStatusChange, category: 'advanced' });
     await screen.findByRole('heading', { name: 'Advanced', level: 2 });
+    expect(screen.getByRole('heading', { name: 'Settings', level: 1 })).toBeDefined();
+    const sidebar = window.document.querySelector<HTMLElement>('.kit-settings__sidebar')!;
+    expect(within(sidebar).getByRole('heading', { name: 'Settings', level: 2 })).toBeDefined();
     const names = [...window.document.querySelectorAll('.kit-settings__nav-item')].map((item) => item.textContent?.trim());
     expect(names).toEqual([
       'Overview', 'Server', 'Search & AI', 'People lookups', 'People', 'Tasks', 'Contacts', 'Sources', 'Advanced'
@@ -1006,8 +1029,11 @@ it.each(['http', 'network'] as const)('turns on local search once and keeps unre
   let phase = 'idle';
   let enabled = false;
   let failed = false;
+  let retrying = false;
   let releaseActivation!: () => void;
+  let releaseRetry!: () => void;
   const activation = new Promise<void>(resolve => { releaseActivation = resolve; });
+  const retry = new Promise<void>(resolve => { releaseRetry = resolve; });
   const { client, operationsController, seen } = fixture(settingsDoc(), async request => {
     if (new URL(request.url).pathname !== '/api/v1/embeddings/local') return;
     if (request.method === 'POST') {
@@ -1018,6 +1044,9 @@ it.each(['http', 'network'] as const)('turns on local search once and keeps unre
       failed = true;
       if (failure === 'network') throw new TypeError('Network interrupted');
       return new Response('', { status: 503 });
+    } else if (phase !== 'idle' && !retrying) {
+      retrying = true;
+      await retry;
     }
     return Response.json(localStatus({ enabled, provider: enabled ? 'builtin' : '', phase, running: phase !== 'idle' }));
   });
@@ -1029,12 +1058,14 @@ it.each(['http', 'network'] as const)('turns on local search once and keeps unre
   await fireEvent.click(turnOn);
   expect(localPosts(seen).map(request => request.body)).toEqual([undefined]);
   releaseActivation();
-  await screen.findByRole('progressbar', { name: 'Search by meaning setup' });
+  await screen.findByRole('status', { name: 'Search by meaning setup' });
   expect(screen.queryByRole('dialog')).toBeNull();
   await waitFor(() => expect(failed).toBe(true));
-  await screen.findByText(/^Indexing /, {}, { timeout: 3000 });
+  await waitFor(() => expect(retrying).toBe(true), { timeout: 3000 });
+  expect(screen.getByText('Keyword search works meanwhile')).toBeDefined();
   phase = 'idle'; enabled = true;
+  releaseRetry();
   await screen.findByText('On', {}, { timeout: 3000 });
-  expect(screen.queryByRole('progressbar', { name: 'Search by meaning setup' })).toBeNull();
+  expect(screen.queryByRole('status', { name: 'Search by meaning setup' })).toBeNull();
   expect(screen.getByText('1 unsaved change')).toBeDefined();
 });

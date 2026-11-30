@@ -1213,6 +1213,50 @@ func (o *CompleteGoogleCardDAVAuthorizationRequestOptions) GetHeader() (map[stri
 	return nil, nil
 }
 
+// ReconcileCardDAVParticipantBindingsRequestOptions is the options needed to make a request to ReconcileCardDAVParticipantBindings.
+type ReconcileCardDAVParticipantBindingsRequestOptions struct {
+	Body *ReconcileCardDAVParticipantBindingsBody
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *ReconcileCardDAVParticipantBindingsRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.Body != nil {
+		if v, ok := any(o.Body).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Body", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *ReconcileCardDAVParticipantBindingsRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *ReconcileCardDAVParticipantBindingsRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *ReconcileCardDAVParticipantBindingsRequestOptions) GetBody() any {
+	return o.Body
+}
+
+// GetHeader returns the headers as a map.
+func (o *ReconcileCardDAVParticipantBindingsRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // UnpublishCardDAVPersonRequestOptions is the options needed to make a request to UnpublishCardDAVPerson.
 type UnpublishCardDAVPersonRequestOptions struct {
 	PathParams *UnpublishCardDAVPersonPath
@@ -2689,6 +2733,50 @@ func (o *GetCLIMessageThreadRequestOptions) GetBody() any {
 
 // GetHeader returns the headers as a map.
 func (o *GetCLIMessageThreadRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
+// ExportCLIMessagesRequestOptions is the options needed to make a request to ExportCLIMessages.
+type ExportCLIMessagesRequestOptions struct {
+	Query *ExportCLIMessagesQuery
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *ExportCLIMessagesRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.Query != nil {
+		if v, ok := any(o.Query).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Query", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *ExportCLIMessagesRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *ExportCLIMessagesRequestOptions) GetQuery() (map[string]any, error) {
+	return runtime.AsMap[any](o.Query)
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *ExportCLIMessagesRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *ExportCLIMessagesRequestOptions) GetHeader() (map[string]string, error) {
 	return nil, nil
 }
 

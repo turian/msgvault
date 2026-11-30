@@ -74,7 +74,9 @@ type Store struct {
 
 	// The daemon owns one Store. Consent changes wait for in-flight provider
 	// requests, without holding an archive transaction during network I/O.
-	personMatchConsentMu sync.RWMutex
+	personMatchConsentMu       sync.RWMutex
+	conversationPolicyMu       sync.RWMutex
+	conversationPolicyLockPath string
 
 	sqliteOptimizeMu sync.Mutex
 	// syncOptimizeMu guards lastSyncOptimize, which throttles the planner
@@ -125,6 +127,7 @@ type Store struct {
 	personEnrichmentBudgetBarrier         func()
 	personEnrichmentRunBarrier            func(phase string)
 	personEnrichmentTxBarrier             func(phase string)
+	ensureConversationFastPathHook        func()
 	personEnrichmentOwnershipBarrier      func(phase string, tx *loggedTx)
 	personNetworkSourceReadHook           func(limit, count int)
 	operationHistoryAfterAdapterReadHook  func(kind string)
@@ -270,6 +273,11 @@ func openSQLiteContext(ctx context.Context, dbPath, params string) (*Store, erro
 		sqliteFilesystemPath: filesystemPath,
 		dialect:              dialect,
 		syncExecutionLocks:   newSyncExecutionLockState(),
+	}
+
+	if err := s.initializeConversationPolicyFence(ctx); err != nil {
+		_ = db.Close()
+		return nil, err
 	}
 
 	// Probe like the read-only opens do: a Store must know whether full-text
@@ -440,6 +448,10 @@ func OpenReadOnlyContext(ctx context.Context, dbPath string) (*Store, error) {
 		dialect:              dialect,
 		readOnly:             true,
 		syncExecutionLocks:   newSyncExecutionLockState(),
+	}
+	if err := s.initializeConversationPolicyFence(ctx); err != nil {
+		_ = db.Close()
+		return nil, err
 	}
 
 	available, err := dialect.FTSAvailable(ctx, db)
@@ -1031,7 +1043,9 @@ func (s *Store) withTxLockedContext(
 			return err
 		}
 	}
-	if s.syncGeneration != nil && (opts == nil || !opts.ReadOnly) {
+	// A joined transaction that already passed the fence keeps the run's row
+	// locked until it commits, so the run cannot have stopped since.
+	if s.syncGeneration != nil && (opts == nil || !opts.ReadOnly) && (!joined || !tx.syncGenerationFenced) {
 		if err := s.fenceSyncGenerationTx(ctx, tx); err != nil {
 			if !joined {
 				_ = tx.Rollback()
@@ -1285,6 +1299,7 @@ func (s *Store) buildLargeIndexesConcurrently(ctx context.Context) {
 		{"idx_messages_beeper_conversation", "ON messages(conversation_id, message_type) WHERE deleted_at IS NULL"},
 		{"idx_messages_source_id", "ON messages(source_id, id)"},
 		{"idx_messages_source_sent_at", "ON messages(source_id, sent_at DESC, id DESC)"},
+		{"idx_messages_source_conversation_snowflake", "ON messages(source_id, conversation_id, LENGTH(source_message_id), source_message_id)"},
 		{"idx_messages_reply_to_message_id", "ON messages(reply_to_message_id) WHERE reply_to_message_id IS NOT NULL"},
 		{"idx_messages_account", messagesAccountIndexDefinition},
 		{"idx_messages_account_pending", messagesAccountPendingIndexDefinition},
@@ -1843,6 +1858,9 @@ func (s *Store) initSchemaContext(ctx context.Context) error {
 			}
 		}
 	}
+	if err := s.runOnceMigration(ctx, "attribute_value_json", 1, false, s.migrateAttributeValueJSON); err != nil {
+		return err
+	}
 	if err := s.runOnceMigration(ctx, migrationCardDAVMultipleAccounts, 1, false, s.ensureCardDAVMultiAccountSchema); err != nil {
 		return fmt.Errorf("migrate CardDAV connections: %w", err)
 	}
@@ -2222,6 +2240,12 @@ func (s *Store) initSchemaContext(ctx context.Context) error {
 				return err
 			}
 			if _, err := tx.ExecContext(ctx, `
+				CREATE INDEX IF NOT EXISTS idx_messages_source_conversation_snowflake
+				    ON messages(source_id, conversation_id, LENGTH(source_message_id), source_message_id)
+			`); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `
 				CREATE INDEX IF NOT EXISTS idx_messages_conversation_content_changed
 				    ON messages(conversation_id, content_changed_at)
 			`); err != nil {
@@ -2559,6 +2583,9 @@ func (s *Store) initSchemaContext(ctx context.Context) error {
 	if err := s.runOnceMigration(ctx, migrationChatMembers, 1, false, s.rebuildChatMembersContext); err != nil {
 		return fmt.Errorf("initialize chat members projection: %w", err)
 	}
+	if err := s.runOnceMigration(ctx, migrationSourceMessageCounts, 1, false, s.initSourceMessageCountsContext); err != nil {
+		return fmt.Errorf("initialize source message counts: %w", err)
+	}
 	if err := s.runOnceMigration(ctx, migrationCalendarEventProjectionV1, calendarEventProjectionVersion, false, s.backfillCalendarEventProjectionsContext); err != nil {
 		return fmt.Errorf("initialize calendar event projections: %w", err)
 	}
@@ -2599,6 +2626,22 @@ func (s *Store) initSchemaContext(ctx context.Context) error {
 		return fmt.Errorf("backfill CardDAV inference export state for names and contacts: %w", err)
 	}
 
+	if err := s.runOnceMigration(ctx, migrationCardDAVInferenceExportStateV3, 1, false, s.backfillCardDAVInferenceExportStateV3); err != nil {
+		return fmt.Errorf("backfill CardDAV inference export state for bound cards: %w", err)
+	}
+
+	// Archived attachment bytes are named by their hash. Run after the legacy
+	// attachment columns and triggers exist so repaired rows reach the change
+	// journal.
+	if err := s.runOnceMigration(
+		ctx, migrationAttachmentBytesHash, 1, false,
+		func(ctx context.Context) error {
+			return s.runMaintenance(ctx, s.enforceAttachmentBytesHash)
+		},
+	); err != nil {
+		return fmt.Errorf("enforce attachment bytes hash: %w", err)
+	}
+
 	// Reconcile the system relationship type catalog on every open: insert
 	// missing seeds, repair structural drift, and leave user-owned labels,
 	// vCard mappings, colours, icons, and descriptions alone. See
@@ -2614,6 +2657,13 @@ func (s *Store) initSchemaContext(ctx context.Context) error {
 
 	if err := s.ensureFilenameDiscoveryInfrastructure(ctx); err != nil {
 		return err
+	}
+
+	// Search requires policy rows for existing chats. Complete the bootstrap
+	// before publishing readiness, including for callers that initialize the
+	// store directly rather than through pkg/archive.
+	if err := s.runOnceMigration(ctx, migrationConversationPolicyBootstrap, 1, false, s.bootstrapConversationPolicy); err != nil {
+		return fmt.Errorf("initialize conversation policy: %w", err)
 	}
 
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO archive_metadata (key, value)
